@@ -37,6 +37,23 @@ class GCalendarControllerTest {
 	}
 
 	@Test
+	void testIsPTO_vacationTakesPrecedence() {
+		Events events = new Events()
+				.setItems(List.of(new Event().setSummary("PTO"), new Event().setSummary("Vacation to the mountains")));
+		boolean isVacation = controller.findMatchingEvents("Vacation", events, kVacationKeywords);
+		assertTrue(isVacation, "Vacation should match");
+		assertFalse(controller.isPTO(isVacation, events), "PTO should not be set when vacation is on");
+	}
+
+	@Test
+	void testIsPTO_noVacation() {
+		Events events = new Events().setItems(List.of(new Event().setSummary("PTO")));
+		boolean isVacation = controller.findMatchingEvents("Vacation", events, kVacationKeywords);
+		assertFalse(isVacation, "Vacation should not match");
+		assertTrue(controller.isPTO(isVacation, events), "PTO should be set when vacation is off");
+	}
+
+	@Test
 	void testFindMatchingEvents_nullsAreHandled() {
 		Event event = new Event().setSummary(null).setDescription(null);
 		assertFalse(

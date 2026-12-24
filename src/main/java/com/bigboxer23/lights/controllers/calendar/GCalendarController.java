@@ -157,14 +157,9 @@ public class GCalendarController extends HubContext {
 					.setOrderBy("startTime")
 					.setSingleEvents(true)
 					.execute();
-			updateModeStatus(
-					findMatchingEvents("Vacation", events, kVacationKeywords),
-					homeAssistantVacationModeEntity,
-					getOpenHABController()::setVacationMode);
-			updateModeStatus(
-					findMatchingEvents("PTO", events, kPTOKeywords),
-					homeAssistantPTOModeEntity,
-					getOpenHABController()::setPTOMode);
+			boolean isVacation = findMatchingEvents("Vacation", events, kVacationKeywords);
+			updateModeStatus(isVacation, homeAssistantVacationModeEntity, getOpenHABController()::setVacationMode);
+			updateModeStatus(isPTO(isVacation, events), homeAssistantPTOModeEntity, getOpenHABController()::setPTOMode);
 			updateModeStatus(
 					findLateEvents(events),
 					homeAssistantExtendedEveningModeEntity,
@@ -180,6 +175,15 @@ public class GCalendarController extends HubContext {
 		if (!StringUtils.isEmpty(homeAssistantEntity)) {
 			getHomeAssistantController().setState(homeAssistantEntity, mode);
 		}
+	}
+
+	/** Only one of vacation/PTO mode should be on at a time; vacation wins if both match. */
+	boolean isPTO(boolean isVacation, Events events) {
+		if (isVacation) {
+			log.info("Vacation mode is on, PTO mode will not be set");
+			return false;
+		}
+		return findMatchingEvents("PTO", events, kPTOKeywords);
 	}
 
 	boolean findMatchingEvents(String type, Events events, List<String> keywords) {
