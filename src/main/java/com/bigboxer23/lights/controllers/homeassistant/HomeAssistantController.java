@@ -10,9 +10,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.RequestBody;
 import okhttp3.Response;
@@ -35,6 +40,8 @@ public class HomeAssistantController {
 	private static final String INPUT_BOOLEAN_DOMAIN = "input_boolean";
 	private static final String TURN_ON_SERVICE = "turn_on";
 	private static final String TURN_OFF_SERVICE = "turn_off";
+	private static final String OPEN_COVER_SERVICE = "open_cover";
+	private static final String CLOSE_COVER_SERVICE = "close_cover";
 
 	private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
 
@@ -112,17 +119,95 @@ public class HomeAssistantController {
 				.findFirst();
 	}
 
-	private void callService(String service, String entityId) {
-		String url = homeAssistantUrl + SERVICES_ENDPOINT + INPUT_BOOLEAN_DOMAIN + "/" + service;
-		String payload = String.format("{\"entity_id\": \"input_boolean.%s\"}", entityId);
+	/**
+	 * Get several entity states in a single fetch. Home Assistant already polls these devices, so
+	 * reading from here avoids hitting the underlying vendor APIs (and their rate limits).
+	 *
+	 * @param entityIds the full entity IDs to look up
+	 * @return map of entity ID to entity, missing entities are simply absent from the map
+	 */
+	public Map<String, HomeAssistantEntity> getEntityStates(Collection<String> entityIds) {
+		if (entityIds == null || entityIds.isEmpty()) {
+			return Collections.emptyMap();
+		}
+		Set<String> requested = new HashSet<>(entityIds);
+		return getAllStates().stream()
+				.filter(entity -> requested.contains(entity.getEntityId()))
+				.collect(Collectors.toMap(HomeAssistantEntity::getEntityId, entity -> entity, (a, b) -> a));
+	}
 
-		log.info("Calling Home Assistant service: {} for entity: {}", service, entityId);
+	/**
+	 * Turn an entity on or off and wait for home assistant to confirm it accepted the call. Unlike
+	 * {@link #setState(String, boolean)} this reports failure back to the caller, so it suits
+	 * anything that needs to know whether the device actually got the command.
+	 *
+	 * @param entityId the full entity ID (e.g., "switch.bm_humidifier")
+	 * @param turnOn true to turn on, false to turn off
+	 * @return true when home assistant accepted the service call
+	 */
+	public boolean setStateSynchronous(String entityId, boolean turnOn) {
+		return callServiceSynchronous(entityId, turnOn ? TURN_ON_SERVICE : TURN_OFF_SERVICE);
+	}
+
+	/**
+	 * Open or close a cover (curtain, shade) and wait for home assistant to confirm it accepted the
+	 * call. Covers have no turn_on/turn_off, so they need their own services.
+	 *
+	 * @param entityId the full entity ID (e.g., "cover.curtain_131e")
+	 * @param open true to open, false to close
+	 * @return true when home assistant accepted the service call
+	 */
+	public boolean setCoverSynchronous(String entityId, boolean open) {
+		return callServiceSynchronous(entityId, open ? OPEN_COVER_SERVICE : CLOSE_COVER_SERVICE);
+	}
+
+	private boolean callServiceSynchronous(String entityId, String service) {
+		String qualifiedEntityId = qualifyEntityId(entityId);
+		String url = homeAssistantUrl + SERVICES_ENDPOINT + domainOf(qualifiedEntityId) + "/" + service;
+
+		log.info("Calling Home Assistant service: {} for entity: {}", service, qualifiedEntityId);
+		try (Response response = OkHttpUtil.postSynchronous(url, servicePayload(qualifiedEntityId), builder -> {
+			builder.addHeader("Authorization", "Bearer " + homeAssistantToken)
+					.addHeader("Content-Type", "application/json");
+			return builder;
+		})) {
+			if (!response.isSuccessful()) {
+				log.warn(
+						"Home Assistant rejected {} for {}. Response: {}", service, qualifiedEntityId, response.code());
+				return false;
+			}
+			return true;
+		} catch (IOException e) {
+			log.error("Error calling " + service + " for " + qualifiedEntityId, e);
+			return false;
+		}
+	}
+
+	private void callService(String service, String entityId) {
+		String qualifiedEntityId = qualifyEntityId(entityId);
+		String url = homeAssistantUrl + SERVICES_ENDPOINT + domainOf(qualifiedEntityId) + "/" + service;
+
+		log.info("Calling Home Assistant service: {} for entity: {}", service, qualifiedEntityId);
 
 		OkHttpUtil.post(url, new OkHttpCallback(), builder -> {
-			builder.post(RequestBody.create(payload.getBytes(StandardCharsets.UTF_8)))
+			builder.post(servicePayload(qualifiedEntityId))
 					.addHeader("Authorization", "Bearer " + homeAssistantToken)
 					.addHeader("Content-Type", "application/json");
 			return builder;
 		});
+	}
+
+	private RequestBody servicePayload(String qualifiedEntityId) {
+		return RequestBody.create(
+				String.format("{\"entity_id\": \"%s\"}", qualifiedEntityId).getBytes(StandardCharsets.UTF_8));
+	}
+
+	/** Bare names stay input_booleans so existing callers keep working */
+	private String qualifyEntityId(String entityId) {
+		return entityId.contains(".") ? entityId : INPUT_BOOLEAN_DOMAIN + "." + entityId;
+	}
+
+	private String domainOf(String qualifiedEntityId) {
+		return qualifiedEntityId.substring(0, qualifiedEntityId.indexOf('.'));
 	}
 }
