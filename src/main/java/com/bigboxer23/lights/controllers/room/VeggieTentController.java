@@ -4,7 +4,6 @@ import static com.bigboxer23.utils.logging.LoggingUtil.runTraced;
 
 import com.bigboxer23.lights.controllers.EmailController;
 import com.bigboxer23.lights.controllers.switchbot.SwitchBotController;
-import com.bigboxer23.switch_bot.IDeviceCommands;
 import com.bigboxer23.utils.file.FilePersistedBoolean;
 import java.io.IOException;
 import org.springframework.beans.factory.annotation.Value;
@@ -51,7 +50,7 @@ public class VeggieTentController {
 		if (lightsDisabled.get()) {
 			return;
 		}
-		runTraced(() -> switchbotController.sendDeviceControlCommands(lightSwitchId, IDeviceCommands.PLUG_MINI_ON));
+		runTraced(() -> switchbotController.setPlugPower(lightSwitchId, true));
 	}
 
 	@Scheduled(cron = "0 0 21 * * ?")
@@ -59,25 +58,23 @@ public class VeggieTentController {
 		if (lightsDisabled.get()) {
 			return;
 		}
-		runTraced(() -> switchbotController.sendDeviceControlCommands(lightSwitchId, IDeviceCommands.PLUG_MINI_OFF));
+		runTraced(() -> switchbotController.setPlugPower(lightSwitchId, false));
 	}
 
-	@Scheduled(cron = "0 0,15 * * * *")
+	@Scheduled(cron = "0 0 */3 * * ?")
 	public void lifterPumpOn() throws IOException, InterruptedException {
 		if (lifterPumpDisabled.get()) {
 			return;
 		}
-		runTraced(
-				() -> switchbotController.sendDeviceControlCommands(lifterPumpSwitchId, IDeviceCommands.PLUG_MINI_ON));
+		runTraced(() -> switchbotController.setPlugPower(lifterPumpSwitchId, true));
 	}
 
-	@Scheduled(cron = "30 0,15 * * * *")
+	@Scheduled(cron = "30 0 */3 * * ?")
 	public void lifterPumpOff() throws IOException, InterruptedException {
 		if (lifterPumpDisabled.get()) {
 			return;
 		}
-		runTraced(
-				() -> switchbotController.sendDeviceControlCommands(lifterPumpSwitchId, IDeviceCommands.PLUG_MINI_OFF));
+		runTraced(() -> switchbotController.setPlugPower(lifterPumpSwitchId, false));
 	}
 
 	@Scheduled(cron = "0 0 */2 * * ?")
@@ -85,8 +82,7 @@ public class VeggieTentController {
 		if (circulationPumpDisabled.get()) {
 			return;
 		}
-		runTraced(() ->
-				switchbotController.sendDeviceControlCommands(circulationPumpSwitchId, IDeviceCommands.PLUG_MINI_ON));
+		runTraced(() -> switchbotController.setPlugPower(circulationPumpSwitchId, true));
 	}
 
 	@Scheduled(cron = "0 15 */2 * * ?")
@@ -94,25 +90,24 @@ public class VeggieTentController {
 		if (circulationPumpDisabled.get()) {
 			return;
 		}
-		runTraced(() ->
-				switchbotController.sendDeviceControlCommands(circulationPumpSwitchId, IDeviceCommands.PLUG_MINI_OFF));
+		runTraced(() -> switchbotController.setPlugPower(circulationPumpSwitchId, false));
 	}
 
-	@Scheduled(cron = "0 30 23 * * ?")
-	@Scheduled(cron = "0 0 9 * * ?")
+	// @Scheduled(cron = "0 30 23 * * ?")
+	// @Scheduled(cron = "0 0 9 * * ?")
 	public void airPumpOn() throws IOException, InterruptedException {
 		if (airPumpDisabled.get()) {
 			return;
 		}
-		runTraced(() -> switchbotController.sendDeviceControlCommands(airPumpSwitchId, IDeviceCommands.PLUG_MINI_ON));
+		runTraced(() -> switchbotController.setPlugPower(airPumpSwitchId, true));
 	}
 
-	@Scheduled(cron = "0 0 7 * * ?")
-	@Scheduled(cron = "0 0 13 * * ?")
+	// @Scheduled(cron = "0 0 7 * * ?")
+	// @Scheduled(cron = "0 0 13 * * ?")
 	public void airPumpOff() throws IOException, InterruptedException {
 		if (airPumpDisabled.get()) {
 			return;
 		}
-		runTraced(() -> switchbotController.sendDeviceControlCommands(airPumpSwitchId, IDeviceCommands.PLUG_MINI_OFF));
+		runTraced(() -> switchbotController.setPlugPower(airPumpSwitchId, false));
 	}
 }

@@ -100,6 +100,18 @@ public class HomeAssistantEntity {
 		}
 	}
 
+	/** Helper method to get the entity state as a Float, null when the state isn't numeric */
+	public Float getStateAsFloat() {
+		if (state == null || state.isEmpty()) {
+			return null;
+		}
+		try {
+			return Float.parseFloat(state);
+		} catch (NumberFormatException e) {
+			return null;
+		}
+	}
+
 	/** Helper method to get string attribute */
 	public String getAttributeAsString(String key) {
 		Object value = attributes != null ? attributes.get(key) : null;

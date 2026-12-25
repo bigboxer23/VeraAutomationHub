@@ -5,8 +5,8 @@ import static com.bigboxer23.utils.logging.LoggingUtil.runTraced;
 import com.bigboxer23.lights.controllers.EmailController;
 import com.bigboxer23.lights.controllers.aggregate.HeaterController;
 import com.bigboxer23.lights.controllers.aggregate.HumidityController;
+import com.bigboxer23.lights.controllers.homeassistant.HomeAssistantController;
 import com.bigboxer23.lights.controllers.switchbot.SwitchBotController;
-import com.bigboxer23.switch_bot.IDeviceCommands;
 import com.bigboxer23.utils.file.FilePersistedBoolean;
 import com.bigboxer23.utils.time.ITimeConstants;
 import io.swagger.v3.oas.annotations.Operation;
@@ -51,29 +51,37 @@ public class BMController {
 
 	private final EmailController emailController;
 
+	private final HomeAssistantController homeAssistantController;
+
 	private HeaterController incubatorController;
 
 	private HumidityController humidityController;
 
-	public BMController(SwitchBotController switchbotController, EmailController emailController) {
+	public BMController(
+			SwitchBotController switchbotController,
+			EmailController emailController,
+			HomeAssistantController homeAssistantController) {
 		this.switchbotController = switchbotController;
 		this.emailController = emailController;
+		this.homeAssistantController = homeAssistantController;
 		log.info("BMController.FanSystem initialized and enabled: " + !faeDisabled.get());
 		log.info("BMController.Lights initialized and enabled: " + !lightsDisabled.get());
 	}
 
-	@Scheduled(cron = "0 */5 * * * *")
+	@Scheduled(cron = "0 */10 * * * *")
 	public void humidityControl() throws IOException, InterruptedException {
 		if (humidityController == null) {
-			humidityController = new HumidityController(switchbotController, emailController, humidifierMap);
+			humidityController = new HumidityController(
+					switchbotController, homeAssistantController, emailController, humidifierMap);
 		}
 		runTraced(() -> humidityController.run());
 	}
 
-	@Scheduled(cron = "0 */5 * * * *")
+	// @Scheduled(cron = "0 */5 * * * *")
 	public void incubateControl() throws IOException, InterruptedException {
 		if (incubatorController == null) {
-			incubatorController = new HeaterController(switchbotController, emailController, incubatorMap);
+			incubatorController =
+					new HeaterController(switchbotController, homeAssistantController, emailController, incubatorMap);
 		}
 		runTraced(() -> incubatorController.run());
 	}
@@ -83,7 +91,7 @@ public class BMController {
 		if (lightsDisabled.get()) {
 			return;
 		}
-		runTraced(() -> switchbotController.sendDeviceControlCommands(lightSwitchId, IDeviceCommands.PLUG_MINI_ON));
+		runTraced(() -> switchbotController.setPlugPower(lightSwitchId, true));
 	}
 
 	@Scheduled(cron = "0 0 20 * * ?")
@@ -91,19 +99,19 @@ public class BMController {
 		if (lightsDisabled.get()) {
 			return;
 		}
-		runTraced(() -> switchbotController.sendDeviceControlCommands(lightSwitchId, IDeviceCommands.PLUG_MINI_OFF));
+		runTraced(() -> switchbotController.setPlugPower(lightSwitchId, false));
 	}
 
-	@Scheduled(cron = "0 */15 * * * *") // every 15 min
+	// @Scheduled(cron = "0 */15 * * * *") // every 15 min
 	public void runFans() throws IOException, InterruptedException {
 		if (faeDisabled.get()) {
 			return;
 		}
 		runTraced(() -> {
-			switchbotController.sendDeviceControlCommands(fanSwitchId, IDeviceCommands.PLUG_MINI_ON);
+			switchbotController.setPlugPower(fanSwitchId, true);
 			log.debug("sleeping fan system controller");
 			Thread.sleep(fanDuration * ITimeConstants.MINUTE);
-			switchbotController.sendDeviceControlCommands(fanSwitchId, IDeviceCommands.PLUG_MINI_OFF);
+			switchbotController.setPlugPower(fanSwitchId, false);
 		});
 	}
 

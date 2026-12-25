@@ -1,6 +1,7 @@
 package com.bigboxer23.lights.controllers.switchbot;
 
 import com.bigboxer23.lights.controllers.EmailController;
+import com.bigboxer23.lights.controllers.homeassistant.HomeAssistantController;
 import com.bigboxer23.lights.util.IErrorConstants;
 import com.bigboxer23.switch_bot.IDeviceCommands;
 import com.bigboxer23.switch_bot.IDeviceTypes;
@@ -39,14 +40,24 @@ public class SwitchBotController {
 	@Value("${switchbot_secret}")
 	private String secret;
 
+	/**
+	 * Home assistant cover entities for the curtains. These are served by the local bluetooth
+	 * integration, so opening and closing through them never touches the rate limited cloud api.
+	 */
+	@Value("${curtainEntities:}")
+	private List<String> curtainEntities;
+
 	private List<String> curtains;
 
 	private SwitchBotApi api;
 
 	private EmailController emailController;
 
-	public SwitchBotController(EmailController emailController) {
+	private final HomeAssistantController homeAssistantController;
+
+	public SwitchBotController(EmailController emailController, HomeAssistantController homeAssistantController) {
 		this.emailController = emailController;
+		this.homeAssistantController = homeAssistantController;
 	}
 
 	public synchronized SwitchBotApi getSwitchbotAPI() throws IOException {
@@ -81,46 +92,53 @@ public class SwitchBotController {
 	}
 
 	@GetMapping(value = "/S/switchbot/openCurtain", produces = MediaType.APPLICATION_JSON_VALUE)
-	@Operation(summary = "Open curtains", description = "call switchbot api to open curtains")
+	@Operation(summary = "Open curtains", description = "call home assistant to open curtains")
 	@ApiResponses({
 		@ApiResponse(responseCode = HttpURLConnection.HTTP_BAD_REQUEST + "", description = "Bad request"),
 		@ApiResponse(responseCode = HttpURLConnection.HTTP_OK + "", description = "success")
 	})
 	public void openCurtains() throws IOException {
-		try (WrappingCloseable c = LoggingContextBuilder.create().addTraceId().build()) {
-			for (String curtainId : getCurtains()) {
-				RetryingCommand.builder()
-						.identifier("Open " + getIdentifier(curtainId))
-						.failureCommand(failureCommand(curtainId))
-						.buildAndExecute(() -> {
-							getSwitchbotAPI()
-									.getDeviceApi()
-									.sendDeviceControlCommands(curtainId, IDeviceCommands.CURTAIN_OPEN);
-							return null;
-						});
-			}
-		}
+		moveCurtains(true);
 	}
 
 	@GetMapping(value = "/S/switchbot/closeCurtain", produces = MediaType.APPLICATION_JSON_VALUE)
-	@Operation(summary = "Open curtains", description = "call switchbot api to close curtains")
+	@Operation(summary = "Close curtains", description = "call home assistant to close curtains")
 	@ApiResponses({
 		@ApiResponse(responseCode = HttpURLConnection.HTTP_BAD_REQUEST + "", description = "Bad request"),
 		@ApiResponse(responseCode = HttpURLConnection.HTTP_OK + "", description = "success")
 	})
 	public void closeCurtains() throws IOException {
+		moveCurtains(false);
+	}
+
+	private void moveCurtains(boolean open) throws IOException {
 		try (WrappingCloseable c = LoggingContextBuilder.create().addTraceId().build()) {
-			for (String curtainId : getCurtains()) {
-				RetryingCommand.builder()
-						.identifier("Close " + getIdentifier(curtainId))
-						.failureCommand(failureCommand(curtainId))
-						.buildAndExecute(() -> {
-							getSwitchbotAPI()
-									.getDeviceApi()
-									.sendDeviceControlCommands(curtainId, IDeviceCommands.CURTAIN_CLOSE);
-							return null;
-						});
+			if (curtainEntities == null || curtainEntities.isEmpty()) {
+				moveCurtainsViaSwitchBot(open);
+				return;
 			}
+			for (String entityId : curtainEntities) {
+				if (!homeAssistantController.setCoverSynchronous(entityId, open)) {
+					log.warn("failed to {} {}", open ? "open" : "close", entityId);
+					emailController.sendMessageThrottled(
+							entityId, entityId, IErrorConstants.emailSubject, IErrorConstants.emailBody);
+				}
+			}
+		}
+	}
+
+	private void moveCurtainsViaSwitchBot(boolean open) throws IOException {
+		for (String curtainId : getCurtains()) {
+			RetryingCommand.builder()
+					.identifier((open ? "Open " : "Close ") + getIdentifier(curtainId))
+					.failureCommand(failureCommand(curtainId))
+					.buildAndExecute(() -> {
+						getSwitchbotAPI()
+								.getDeviceApi()
+								.sendDeviceControlCommands(
+										curtainId, open ? IDeviceCommands.CURTAIN_OPEN : IDeviceCommands.CURTAIN_CLOSE);
+						return null;
+					});
 		}
 	}
 
@@ -178,6 +196,28 @@ public class SwitchBotController {
 			log.info("Device Status: {}", getSwitchbotAPI().getDeviceApi().getDeviceNameFromId(deviceId));
 			return device;
 		}
+	}
+
+	/**
+	 * Turn a plug on or off. An id containing a "." is a home assistant entity (e.g.
+	 * switch.plug_mini_c196), served by the local bluetooth integration so it never touches the rate
+	 * limited cloud api. Anything else is treated as a switchbot cloud device id.
+	 */
+	public void setPlugPower(String deviceOrEntityId, boolean on) throws IOException {
+		if (!isHomeAssistantEntity(deviceOrEntityId)) {
+			sendDeviceControlCommands(
+					deviceOrEntityId, on ? IDeviceCommands.PLUG_MINI_ON : IDeviceCommands.PLUG_MINI_OFF);
+			return;
+		}
+		if (!homeAssistantController.setStateSynchronous(deviceOrEntityId, on)) {
+			log.warn("failed to turn {} {}", deviceOrEntityId, on ? "on" : "off");
+			emailController.sendMessageThrottled(
+					deviceOrEntityId, deviceOrEntityId, IErrorConstants.emailSubject, IErrorConstants.emailBody);
+		}
+	}
+
+	public static boolean isHomeAssistantEntity(String id) {
+		return id != null && id.contains(".");
 	}
 
 	public IApiResponse sendDeviceControlCommands(String deviceId, DeviceCommand command) throws IOException {
